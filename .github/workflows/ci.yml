@@ -1,0 +1,54 @@
+name: ci
+on: [push, pull_request]
+jobs:
+  unix:
+    strategy:
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+        cc: [gcc, clang]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - run: make test CC=${{ matrix.cc }}
+      - run: make asan CC=${{ matrix.cc }}
+        if: matrix.cc == 'clang'
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: cmake -S . -B build -DFELPA_BUILD_TESTS=ON
+      - run: cmake --build build --config Release
+      - run: ./build/Release/test_felpa.exe
+      - run: ./build/Release/test_ext.exe
+  bsd-freebsd:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: cross-platform-actions/action@v0.24.0
+        with:
+          operating_system: freebsd
+          version: '14.1'
+          run: |
+            cc -std=c11 -Wall -Wextra -Wpedantic -Iinclude -Isrc tests/test_felpa.c src/core/*.c src/platform/posix.c -o t -lm -lpthread
+            ./t
+            cc -std=c11 -Wall -Wextra -Wpedantic -Iinclude -Isrc tests/test_ext.c src/core/*.c src/platform/posix.c -o t2 -lm -lpthread
+            ./t2
+            cc -std=c11 -Wall -Wextra -Wpedantic -Iinclude -Isrc tests/test_ios.c src/core/*.c src/platform/ios.c -o t3 -lm -lpthread
+            ./t3
+  android-ndk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: nttld/setup-ndk@v1
+        with:
+          ndk-version: r26d
+      - run: |
+          $ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android24-clang \
+            -std=c11 -Wall -Wextra -Wpedantic -Iinclude -Isrc -c src/core/*.c src/platform/posix.c
+  ios-sdk:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          xcrun -sdk iphoneos clang -arch arm64 -std=c11 -Wall -Wextra -Wpedantic \
+            -Iinclude -Isrc -c src/core/*.c src/platform/ios.c

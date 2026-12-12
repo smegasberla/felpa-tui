@@ -1,0 +1,9 @@
+prefix=@PREFIX@
+libdir=${prefix}/lib
+includedir=${prefix}/include
+
+Name: felpa
+Description: Reactive terminal UI framework for C
+Version: 1.1.0
+Libs: -L${libdir} -lfelpa @LIBS@
+Cflags: -I${includedir}
