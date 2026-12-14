@@ -21,7 +21,7 @@ endif
 CORE_SRC := $(wildcard src/core/*.c)
 CORE_OBJ := $(patsubst src/%.c,build/%.o,$(CORE_SRC)) build/platform/plat.o
 
-all: build/libfelpa.a build/demo$(EXE) build/opencode$(EXE)
+all: build/libfelpa.a build/demo$(EXE) build/opencode$(EXE) build/felpa$(EXE)
 
 build/%.o: src/%.c
 	@mkdir -p $(dir $@)
@@ -47,6 +47,9 @@ build/test_snapshot$(EXE): tests/test_snapshot.c build/libfelpa.a
 	$(CC) $(CFLAGS) $(WARN) $(INC) $< -Lbuild -lfelpa $(LIBS) -o $@
 
 build/opencode$(EXE): examples/opencode.c build/libfelpa.a
+	$(CC) $(CFLAGS) $(WARN) $(INC) $< -Lbuild -lfelpa $(LIBS) -o $@
+
+build/felpa$(EXE): examples/felpa.c build/libfelpa.a
 	$(CC) $(CFLAGS) $(WARN) $(INC) $< -Lbuild -lfelpa $(LIBS) -o $@
 
 build/test_ios$(EXE): tests/test_ios.c $(CORE_SRC) src/platform/ios.c

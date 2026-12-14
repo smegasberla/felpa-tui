@@ -44,6 +44,9 @@ if(FELPA_BUILD_EXAMPLES)
   target_link_libraries(demo PRIVATE felpa)
   add_executable(opencode examples/opencode.c)
   target_link_libraries(opencode PRIVATE felpa)
+  add_executable(felpa_editor examples/felpa.c)
+  set_target_properties(felpa_editor PROPERTIES OUTPUT_NAME felpa)
+  target_link_libraries(felpa_editor PRIVATE felpa)
 endif()
 
 # ---- installation and package config ----------------------------------------

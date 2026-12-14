@@ -371,8 +371,10 @@ static void scroll_keys(fp_app *app, const fp_event *ev) {
 static void dispatch(fp_app *app, const fp_event *ev) {
     fp__redraw_flag = 1;
     if (ev->type == FP_EV_KEY) {
-        /* Ctrl+Q and Ctrl+C always quit. */
+        /* Ctrl+Q and Ctrl+C quit unless the global key hook consumes them
+         * (e.g. to ask for confirmation before discarding unsaved work). */
         if (ev->key == FP_KEY_CHAR && (ev->mods & FP_MOD_CTRL) && (ev->cp == 'q' || ev->cp == 'c')) {
+            if (app->on_key && app->on_key(app, ev, app->on_key_ctx)) return;
             app->quit_requested = 1;
             return;
         }

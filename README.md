@@ -26,7 +26,7 @@ Testing caveat: this was developed on Linux. The Windows, macOS, BSD, Android an
 ## Build
 
 ```sh
-make            # library + demo          (Linux, macOS, BSDs, Termux)
+make            # library + demo + editor (Linux, macOS, BSDs, Termux)
 make test       # unit tests (headless)
 make asan       # tests under AddressSanitizer + UBSan
 ./build/demo    # showcase dashboard
@@ -41,6 +41,27 @@ cmake -S . -B build && cmake --build build && ctest --test-dir build
 Android (NDK): `cmake -DCMAKE_TOOLCHAIN_FILE=$NDK/build/cmake/android.toolchain.cmake -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-24 -S . -B build-android`
 
 iOS: `cmake -DCMAKE_SYSTEM_NAME=iOS -DCMAKE_OSX_SYSROOT=iphoneos -S . -B build-ios`
+
+## felpa editor
+
+`examples/felpa.c` is a C/C++ editor built with the framework: syntax
+highlighting (keywords, types, functions, strings, comments, preprocessor),
+a line-number gutter, current-line and cursor highlighting, scrolling,
+mouse placement, undo/redo and an F1 shortcut panel.
+
+```sh
+make build/felpa
+./build/felpa path/to/file.c      # --light for the light theme
+./build/felpa --dump path/to/file.c   # render one frame as plain text
+```
+
+| key | action |
+|---|---|
+| arrows, Home/End, PgUp/PgDn | move the cursor |
+| Ctrl+S | save |
+| Ctrl+Z / Ctrl+Y | undo / redo |
+| F1 | shortcut panel |
+| Ctrl+Q | quit (asks twice when there are unsaved changes) |
 
 ## Quick start
 
@@ -76,6 +97,13 @@ int main(void) {
 
 See `examples/hello.c` and `examples/demo.c`.
 
+## Documentation
+
+The full guides live in [`docs/`](docs/00-README.md), numbered in reading
+order: getting started, build and install, architecture, reactive state,
+animation, layout, widgets, events, rendering, application, platforms, API
+reference, examples, testing, and cookbook.
+
 ## Design
 
 ```
@@ -104,7 +132,7 @@ Key ideas:
 ## Known limitations
 
 - Single-threaded. Signals, effects and tweens must be used from the UI thread.
-- Text layout is single-line per row, with `\n` for line breaks. No automatic word wrap yet.
-- Widgets are laid out by flex rules only. There is no absolute positioning or z-order beyond sibling order.
+- Text layout is single-line per row, with `\n` for line breaks. Labels wrap only when `wrap` is enabled; text areas soft-wrap.
+- Widgets use flex rules by default; absolute and centered placement are available for overlays. Z-order follows tree and sibling order, with the overlay layer drawn above the root.
 - Combining characters and emoji sequences (ZWJ) are approximated by per-code-point width.
 - iOS has no native surface. Use the headless API to render into your own view.
