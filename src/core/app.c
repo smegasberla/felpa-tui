@@ -90,6 +90,17 @@ void fp_app_size(fp_app *app, int *w, int *h) {
     if (w) *w = app->w;
     if (h) *h = app->h;
 }
+void fp_app_request_frame(fp_app *app) {
+    (void)app;
+    fp__redraw_flag = 1;
+}
+
+void fp_widget_invalidate(fp_widget *w) {
+    if (!w) return;
+    fp__redraw_flag = 1;
+    if (w->app) w->app->dirty = 1;
+}
+
 void fp_app_quit(fp_app *app) { app->quit_requested = 1; }
 double fp_app_time(fp_app *app) { return app->clock_ms / 1000.0; }
 int fp_app_frames(fp_app *app) { return app->frames; }
@@ -285,6 +296,8 @@ static void dim_buffer(fp_buffer *b, fp_color theme_bg) {
 }
 
 static void draw_frame(fp_app *app) {
+    app->dirty = 0;
+    fp__redraw_flag = 0;
     fp_buffer *b = app->cur;
     if (b->w != app->w || b->h != app->h) fp__buffer_resize(b, app->w, app->h);
     fp__buffer_clear(b, app->theme.bg);
@@ -304,8 +317,8 @@ static void draw_frame(fp_app *app) {
         fp__widget_draw(app->overlay, &c);
     }
     app->frames++;
-    app->dirty = 0;
-    fp__redraw_flag = 0;
+    /* Clear before the draw pass, so a widget that invalidates itself from
+     * on_draw (layout switches, animation kick-offs) still gets another frame. */
 }
 
 static void present(fp_app *app) {

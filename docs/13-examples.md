@@ -351,6 +351,77 @@ Keys:
 `--dump` creates a headless app, draws one frame, prints the text, and exits.
 It is a practical example of using the framework without a terminal.
 
+## felpa files: a working file manager
+
+`examples/files.c` is the largest example and the one meant to be used daily:
+a two-pane file manager with a live preview, filtering, sorting and the usual
+file operations. It is also the best reference for a custom-drawn widget that
+holds its own state.
+
+```sh
+make                      # build/files
+./build/files             # or: FELPA_FILES_DIR=/some/dir ./build/files
+make static               # bin/felpa-files, stripped and statically linked
+```
+
+### Layout
+
+```
+header    brand | current path | item counts
+body      Places card | Files card (custom widget) | Preview card
+status    filter field | status message | hints
+```
+
+The three body cards are boxes with the visual skin (`bg_grad`,
+`border_gradient`, `shadow`, `pad_glow`). The file list and the preview are
+`fp_custom_new` widgets: everything visible (icons, aligned columns, selection
+bar, scrollbars) is drawn by hand in `on_draw`, which keeps the tree tiny even
+in a directory with thousands of entries. Only visible rows are drawn.
+
+### State
+
+The model is plain C: a fixed array of entries read with `opendir`/`lstat`, a
+sorted-and-filtered index array, and cursor/scroll integers. One signal,
+`g_sel_sig`, carries the selection; an effect re-derives the path label, the
+item counts and the preview whenever it changes.
+
+```c
+static fp_signal *g_sel_sig;
+
+static void sync_headers(void *ctx) {
+    /* rewrite labels, then rebuild the preview for the new selection */
+    refresh_preview();
+    fp_widget_invalidate(g_list);
+}
+```
+
+### Keys
+
+| Key | Action |
+|---|---|
+| `j k` `↑ ↓` | move |
+| `Enter` `l` | open a directory, or open a file in the viewer |
+| `h` `Backspace` | parent directory |
+| `g` `G` | first / last |
+| `/` | filter, typed into the field at the bottom |
+| `.` | hidden files |
+| `s` `r` | cycle sort / reverse |
+| `n` `R` `d` | new folder / rename / move to trash |
+| `o` | hand the file to `xdg-open` |
+| `t` `?` `q` | theme, help, quit |
+
+### Details worth copying
+
+- **Trash instead of delete.** `d` renames into
+  `~/.local/share/felpa-files/trash/<time>-<name>`, behind a confirm modal.
+- **Responsive panes.** `responsive()` drops the preview below 100 columns and
+  the sidebar below 76, so narrow terminals get the list at full width.
+- **Modals are cheap.** `modal_box()` builds a centered, shadowed box on the
+  overlay; `fp_app_set_modal` traps focus and `fp_app_dismiss_modal` frees it
+  and restores the previous focus.
+- **The viewer** is another custom widget: it draws a line-number gutter, a
+  scroll rail and handles `j k PgUp PgDn g G` while Esc closes the modal.
+
 ## Patterns extracted from the examples
 
 ### Keep state in file-scope structs or variables
@@ -394,6 +465,7 @@ Make:
 make
 ./build/demo
 ./build/opencode
+./build/files
 ./build/felpa examples/hello.c
 ```
 

@@ -50,7 +50,8 @@ table, not a tutorial.
 - **Widgets.** Box containers (row/column flex), labels with optional word
   wrap, buttons, single-line inputs, lists, checkboxes, sub-cell progress
   bars, spinners, tabs, tables, multi-line text areas, custom widgets, and
-  braille data widgets (sparkline, gauge, multi-series chart).
+  braille data widgets (sparkline, gauge, multi-series chart). The `files`
+  example is a complete file manager built on the custom-widget path.
 - **Visual skin.** Theme-derived gradient backgrounds, gradient borders, drop
   shadows and a focus glow, per widget; a 2x4-dot braille plotting surface
   underneath the data widgets.

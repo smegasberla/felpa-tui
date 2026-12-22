@@ -467,6 +467,11 @@ Behavior:
 - Space or Enter toggles.
 - Left click toggles.
 - Toggling calls `on_change` and then `on_action`.
+
+Widgets that keep their own state and draw themselves in `on_draw` request
+frames with `fp_widget_invalidate(w)` (or `fp_app_request_frame(app)`), which
+is safe to call from inside `on_draw`: the request survives into the next
+frame.
 - `w->as.checkbox.checked` holds the state; `w->as.checkbox.label` is copied.
 
 ```c

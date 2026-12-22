@@ -23,12 +23,12 @@ uninstallation, and cross-compilation.
 ## Makefile workflow
 
 ```sh
-make                 # library + demo + opencode + editor
+make                 # library + demo + opencode + editor + file manager
 make test            # unit, extension, snapshot, and iOS-backend tests
 make asan            # rebuild tests with ASan + UBSan and run them
 make bench           # headless benchmark, 300 frames per scenario
 make fuzz            # standalone input-parser fuzz driver
-make static          # statically linked demo and opencode binaries
+make static          # statically linked demo, opencode and files binaries
 make install         # library, headers, pkg-config file (PREFIX/DESTDIR)
 make ios             # compile iOS objects with xcrun (requires Xcode)
 make clean           # remove build/
@@ -319,6 +319,7 @@ default. To produce a fully static demo on Linux:
 ```sh
 make static
 ./build/demo-static
+bin/felpa-files      # stripped, statically linked file manager
 ```
 
 For your own program:

@@ -440,6 +440,9 @@ void fp_widget_set_gap(fp_widget *w, int gap);
 void fp_widget_set_border(fp_widget *w, fp_border border, fp_color color);
 void fp_widget_set_colors(fp_widget *w, fp_color fg, fp_color bg);
 void fp_widget_set_visible(fp_widget *w, bool visible);
+/* Requests a redraw for widgets whose state lives in on_draw/user. */
+void fp_app_request_frame(fp_app *app);
+void fp_widget_invalidate(fp_widget *w);
 void fp_widget_set_align(fp_widget *w, fp_align align);
 void fp_widget_focus(fp_widget *w);
 

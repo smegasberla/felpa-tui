@@ -21,7 +21,13 @@ endif
 CORE_SRC := $(wildcard src/core/*.c)
 CORE_OBJ := $(patsubst src/%.c,build/%.o,$(CORE_SRC)) build/platform/plat.o
 
-all: build/libfelpa.a build/demo$(EXE) build/opencode$(EXE) build/felpa$(EXE)
+ifeq ($(OS),Windows_NT)
+  EXTRA_BINS :=
+else
+  EXTRA_BINS := build/files$(EXE)
+endif
+
+all: build/libfelpa.a build/demo$(EXE) build/opencode$(EXE) build/felpa$(EXE) $(EXTRA_BINS)
 
 build/%.o: src/%.c
 	@mkdir -p $(dir $@)
@@ -44,6 +50,9 @@ build/test_ext$(EXE): tests/test_ext.c build/libfelpa.a
 	$(CC) $(CFLAGS) $(WARN) $(INC) $< -Lbuild -lfelpa $(LIBS) -o $@
 
 build/test_snapshot$(EXE): tests/test_snapshot.c build/libfelpa.a
+	$(CC) $(CFLAGS) $(WARN) $(INC) $< -Lbuild -lfelpa $(LIBS) -o $@
+
+build/files$(EXE): examples/files.c build/libfelpa.a
 	$(CC) $(CFLAGS) $(WARN) $(INC) $< -Lbuild -lfelpa $(LIBS) -o $@
 
 build/opencode$(EXE): examples/opencode.c build/libfelpa.a
@@ -92,9 +101,14 @@ ios:
 	@echo "compiled iOS objects; archive them with: xcrun libtool -static -o libfelpa-ios.a <objects>"
 
 # Statically linked demo (Linux/glibc or musl toolchains): a single file that runs anywhere on this OS.
-static: examples/demo.c build/libfelpa.a
+static: examples/demo.c examples/files.c build/libfelpa.a
 	$(CC) $(CFLAGS) $(WARN) $(INC) -static $< -Lbuild -lfelpa $(LIBS) -o build/demo-static
 	$(CC) $(CFLAGS) $(WARN) $(INC) -static examples/opencode.c -Lbuild -lfelpa $(LIBS) -o build/opencode-static
+	$(CC) $(CFLAGS) $(WARN) $(INC) -static examples/files.c -Lbuild -lfelpa $(LIBS) -o build/files-static
+	strip build/files-static
+	@mkdir -p bin
+	cp build/files-static bin/felpa-files
+	@file bin/felpa-files && ls -la bin/felpa-files
 
 # Sanitizers: AddressSanitizer + UBSan (POSIX toolchains with -fsanitize).
 asan:

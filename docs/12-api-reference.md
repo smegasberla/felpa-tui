@@ -564,6 +564,8 @@ void fp_widget_set_gap(fp_widget *w, int gap);
 void fp_widget_set_border(fp_widget *w, fp_border border, fp_color color);
 void fp_widget_set_colors(fp_widget *w, fp_color fg, fp_color bg);
 void fp_widget_set_visible(fp_widget *w, bool visible);
+void fp_widget_invalidate(fp_widget *w);
+void fp_app_request_frame(fp_app *app);
 void fp_widget_set_align(fp_widget *w, fp_align align);
 void fp_widget_focus(fp_widget *w);
 void fp_widget_destroy(fp_widget *w);
@@ -685,6 +687,7 @@ char      *fp_app_dump_text(fp_app *app);
 | `fp_app_theme` | Mutable pointer to the app theme |
 | `fp_app_set_theme` | Copies theme; retargets root colors over 400 ms |
 | `fp_app_size` | Writes current cell dimensions |
+| `fp_app_request_frame` | Requests a redraw on the next frame |
 | `fp_app_quit` | Requests loop exit |
 | `fp_app_set_modal` | Installs a modal, focuses it, traps focus |
 | `fp_app_modal` | Current modal or NULL |

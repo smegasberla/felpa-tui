@@ -10,6 +10,7 @@ A reactive, animated terminal UI framework in portable C11, with no dependencies
 - **Visual skin**: per-widget gradient backgrounds, gradient borders, drop shadows and focus glow, all theme-derived; braille sub-cell plotting at 2x4 dots per cell.
 - **Themes**: built-in dark and light themes; switching a theme animates every widget to its new colors.
 - **Headless mode**: drive the UI without a terminal, read cells or dump text. Useful for tests and for embedding (e.g. iOS views).
+- **Apps in the tree**: a showcase dashboard, a code editor, a model picker, and `felpa files` - a two-pane file manager with a live preview, filtering, sorting, rename, new folder and a trash.
 
 ## Platforms
 
@@ -27,10 +28,11 @@ Testing caveat: this was developed on Linux. The Windows, macOS, BSD, Android an
 ## Build
 
 ```sh
-make            # library + demo + editor (Linux, macOS, BSDs, Termux)
+make            # library + demo + editor + file manager (Linux, macOS, BSDs, Termux)
 make test       # unit tests (headless)
 make asan       # tests under AddressSanitizer + UBSan
 ./build/demo    # showcase dashboard
+./build/files   # file manager (make static -> bin/felpa-files)
 ```
 
 CMake (any platform, including Windows/MSVC):

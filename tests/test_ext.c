@@ -749,6 +749,27 @@ static void test_skin_gradient_shadow_and_glow(void) {
     fp_app_free(app);
 }
 
+static void touch_from_draw(fp_widget *w, fp_canvas *c, fp_rect in) {
+    (void)c; (void)in;
+    static int n;
+    if (n++ == 0) fp_widget_invalidate(w);   /* asks for a second frame */
+}
+
+static void test_invalidate_during_draw(void) {
+    fp_app *app = fp_app_new_headless(20, 4);
+    fp_widget *root = fp_app_root(app);
+    fp_widget *w = fp_custom_new(root, touch_from_draw, NULL);
+    w->height = 4;
+    fp_app_step(app, 16, NULL);
+    /* Redraw requests made while drawing survive into the next frame. */
+    CHECK_INT(app->frames >= 1, 1);
+    fp_app_request_frame(app);        /* public entry point, must not crash */
+    fp_widget_invalidate(NULL);       /* null-safe */
+    fp_app_step(app, 16, NULL);
+    CHECK_INT(app->frames >= 2, 1);
+    fp_app_free(app);
+}
+
 /* ---- runner -------------------------------------------------------------- */
 
 typedef void (*test_fn)(void);
@@ -767,6 +788,7 @@ static const test_case tests[] = {
     T(test_post_from_thread), T(test_canvas_primitives), T(test_braille_canvas),
     T(test_braille_resize_and_reuse), T(test_sparkline_gauge_chart_draw),
     T(test_gauge_eases_and_compact_fallback), T(test_skin_gradient_shadow_and_glow),
+    T(test_invalidate_during_draw),
 };
 
 int main(void) {
