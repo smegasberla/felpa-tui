@@ -88,6 +88,8 @@ void fp__buffer_put(fp_buffer *b, int x, int y, uint32_t cp, uint8_t width, fp_s
     }
 }
 
+fp_color fp_canvas_get_bg(fp_canvas *c, int x, int y);
+
 /* ---- diff renderer ------------------------------------------------------- */
 
 typedef struct {
@@ -309,6 +311,103 @@ void fp_canvas_box(fp_canvas *c, fp_rect r, fp_border border, fp_color color, co
     fp_canvas_put(c, r.x + r.w - 1, r.y + r.h - 1, br, st);
     if (title && *title && r.w > 6) {
         fp_style ts = {color, {0}, FP_BOLD};
+        char tmp[160];
+        snprintf(tmp, sizeof tmp, " %s ", title);
+        fp_canvas_text(c, r.x + 2, r.y, tmp, ts, r.w - 4);
+    }
+}
+
+void fp_canvas_put_alpha(fp_canvas *c, int x, int y, uint32_t cp, fp_color fg, double alpha) {
+    if (!fg.set) return;
+    fp_color bg = fp_canvas_get_bg(c, x, y);
+    fp_style st = {blend_color(bg, fg, FP_CLAMP(alpha, 0.0, 1.0)), {0}, 0};
+    fp_canvas_put(c, x, y, cp, st);
+}
+
+void fp_canvas_gradient(fp_canvas *c, fp_rect r, fp_color a, fp_color b, int vertical) {
+    fp_rect v = fp__rect_intersect(r, c->clip);
+    for (int y = v.y; y < v.y + v.h; y++) {
+        for (int x = v.x; x < v.x + v.w; x++) {
+            double t = vertical ? (r.h > 1 ? (double)(y - r.y) / (r.h - 1) : 0.0)
+                                : (r.w > 1 ? (double)(x - r.x) / (r.w - 1) : 0.0);
+            fp_color m = fp_color_lerp(a, b, t);
+            fp_style st = {m, m, 0};
+            fp_canvas_put(c, x, y, ' ', st);
+        }
+    }
+}
+
+fp_color fp_canvas_get_bg(fp_canvas *c, int x, int y) {
+    if (!c || x < 0 || y < 0 || x >= c->buf->w || y >= c->buf->h) return FP_NOCOLOR;
+    fp_color bg = c->buf->cells[y * c->buf->w + x].bg;
+    bg.set = 1;
+    return bg;
+}
+
+void fp_canvas_shadow(fp_canvas *c, fp_rect r, int dx, int dy, double strength) {
+    (void)dx; (void)dy;
+    fp_rect cr = c->clip;
+    fp_rect ring = {r.x + 1, r.y + 1, r.w + 1, r.h + 1};
+    fp_rect v = fp__rect_intersect(ring, cr);
+    for (int y = v.y; y < v.y + v.h; y++) {
+        for (int x = v.x; x < v.x + v.w; x++) {
+            if (fp__rect_contains(r, x, y)) continue;
+            int dist = 0;
+            if (x >= r.x + r.w) dist++;
+            if (y >= r.y + r.h) dist++;
+            fp_cell *cell = &c->buf->cells[y * c->buf->w + x];
+            fp_color bg = cell->bg.set ? cell->bg : (fp_color){8, 10, 14, 1};
+            /* Light backgrounds need a much lighter wash than dark ones. */
+            double luma = (0.2126 * bg.r + 0.7152 * bg.g + 0.0722 * bg.b) / 255.0;
+            double scale = luma > 0.5 ? 0.16 : 1.0;
+            double amt = strength * (dist > 1 ? 0.45 : 1.0) * scale;
+            cell->bg = blend_color(bg, (fp_color){0, 0, 0, 1}, amt);
+            cell->bg.set = 1;
+            if (cell->fg.set) cell->fg = blend_color(cell->fg, (fp_color){0, 0, 0, 1}, amt * 0.85);
+        }
+    }
+}
+
+void fp_canvas_dim(fp_canvas *c, fp_rect r, fp_color tint, double amount) {
+    fp_rect v = fp__rect_intersect(r, c->clip);
+    for (int y = v.y; y < v.y + v.h; y++) {
+        for (int x = v.x; x < v.x + v.w; x++) {
+            fp_cell *cell = &c->buf->cells[y * c->buf->w + x];
+            fp_color bg = cell->bg.set ? cell->bg : (fp_color){8, 10, 14, 1};
+            cell->bg = blend_color(bg, tint, amount);
+            cell->bg.set = 1;
+            if (cell->fg.set) cell->fg = blend_color(cell->fg, tint, amount * 0.55);
+        }
+    }
+}
+
+void fp_canvas_box_gradient(fp_canvas *c, fp_rect r, fp_border border, fp_color a, fp_color b,
+                            const char *title) {
+    if (border == FP_BORDER_NONE || r.w < 2 || r.h < 2) return;
+    uint32_t tl, tr, bl, br, hz, vt;
+    switch (border) {
+    case FP_BORDER_ROUNDED: tl = 0x256D; tr = 0x256E; bl = 0x2570; br = 0x256F; hz = 0x2500; vt = 0x2502; break;
+    case FP_BORDER_DOUBLE:  tl = 0x2554; tr = 0x2557; bl = 0x255A; br = 0x255D; hz = 0x2550; vt = 0x2551; break;
+    case FP_BORDER_HEAVY:   tl = 0x250F; tr = 0x2513; bl = 0x2517; br = 0x251B; hz = 0x2501; vt = 0x2503; break;
+    default:                tl = 0x250C; tr = 0x2510; bl = 0x2514; br = 0x2518; hz = 0x2500; vt = 0x2502; break;
+    }
+    int perim = r.w * 2 + r.h * 2;
+    int idx = 0;
+    for (int x = r.x; x < r.x + r.w; x++, idx++) {
+        fp_color col = fp_color_lerp(a, b, (double)idx / perim);
+        fp_style st = {col, {0}, 0};
+        fp_canvas_put(c, x, r.y, x == r.x ? tl : x == r.x + r.w - 1 ? tr : hz, st);
+        fp_style st2 = {fp_color_lerp(a, b, (double)(perim - idx) / perim), {0}, 0};
+        fp_canvas_put(c, x, r.y + r.h - 1, x == r.x ? bl : x == r.x + r.w - 1 ? br : hz, st2);
+    }
+    for (int y = r.y + 1; y < r.y + r.h - 1; y++, idx++) {
+        fp_color col = fp_color_lerp(a, b, (double)idx / perim);
+        fp_style st = {col, {0}, 0};
+        fp_canvas_put(c, r.x, y, vt, st);
+        fp_canvas_put(c, r.x + r.w - 1, y, vt, st);
+    }
+    if (title && *title && r.w > 6) {
+        fp_style ts = {fp_color_lerp(a, b, 0.5), {0}, FP_BOLD};
         char tmp[160];
         snprintf(tmp, sizeof tmp, " %s ", title);
         fp_canvas_text(c, r.x + 2, r.y, tmp, ts, r.w - 4);

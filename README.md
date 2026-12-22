@@ -4,9 +4,10 @@ A reactive, animated terminal UI framework in portable C11, with no dependencies
 
 - **Reactive**: signals, effects with automatic dependency tracking, computed values, batching.
 - **Animated**: tweens for numbers, colors and signals; 7 easing curves (including overshoot and elastic); fades via widget `alpha`.
-- **Widgets**: box (flex row/column), label, button, input, list, checkbox, progress bar (sub-cell precision), spinner, custom.
+- **Widgets**: box (flex row/column), label, button, input, list, checkbox, progress bar (sub-cell precision, eased, shimmering), spinner, custom, plus braille data widgets: sparkline, gauge and multi-series chart.
 - **Input**: keyboard (UTF-8, modifiers, F-keys), mouse (click, wheel), Tab focus cycling, global key hook.
 - **Rendering**: double-buffered cell grid, minimal ANSI diff, truecolor with automatic 256-color fallback, wide-character aware, synchronized output (no tearing).
+- **Visual skin**: per-widget gradient backgrounds, gradient borders, drop shadows and focus glow, all theme-derived; braille sub-cell plotting at 2x4 dots per cell.
 - **Themes**: built-in dark and light themes; switching a theme animates every widget to its new colors.
 - **Headless mode**: drive the UI without a terminal, read cells or dump text. Useful for tests and for embedding (e.g. iOS views).
 

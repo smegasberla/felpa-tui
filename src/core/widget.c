@@ -1,5 +1,6 @@
 /* Widget tree: creation, flex layout, drawing, input handling, focus. */
 #include "internal.h"
+#include <math.h>
 #include <stdio.h>
 
 static fp_widget *widget_new(fp_widget *parent, fp_kind kind);
@@ -233,6 +234,92 @@ fp_widget *fp_checkbox_new(fp_widget *parent, const char *label) {
     return w;
 }
 
+fp_widget *fp_sparkline_new(fp_widget *parent) {
+    fp_widget *w = widget_new(parent, FP_W_SPARKLINE);
+    w->as.spark.n = 0;
+    w->as.spark.reveal = 0.0;
+    w->shrink = 1;
+    return w;
+}
+
+void fp_sparkline_set(fp_widget *w, const double *data, int n) {
+    if (!w) return;
+    if (w->as.spark.n == 0) w->as.spark.reveal = 0.0;   /* draw-in on first data */
+    w->as.spark.data = data;
+    w->as.spark.n = n;
+    fp__redraw_flag = 1;
+}
+
+void fp_sparkline_set_range(fp_widget *w, double lo, double hi) {
+    if (!w) return;
+    w->as.spark.lo = lo;
+    w->as.spark.hi = hi;
+    fp__redraw_flag = 1;
+}
+
+fp_widget *fp_gauge_new(fp_widget *parent) {
+    fp_widget *w = widget_new(parent, FP_W_GAUGE);
+    w->height = 5;
+    w->width = 15;
+    w->alpha = 1.0;
+    return w;
+}
+
+void fp_gauge_set(fp_widget *w, double value) {
+    if (!w) return;
+    w->as.gauge.value = FP_CLAMP(value, 0.0, 1.0);
+    fp__redraw_flag = 1;
+}
+
+void fp_gauge_set_caption(fp_widget *w, const char *caption) {
+    if (!w) return;
+    snprintf(w->as.gauge.caption, sizeof w->as.gauge.caption, "%s", caption ? caption : "");
+    fp__redraw_flag = 1;
+}
+
+fp_widget *fp_chart_new(fp_widget *parent) {
+    fp_widget *w = widget_new(parent, FP_W_CHART);
+    w->as.chart.nseries = 0;
+    w->as.chart.reveal = 0.0;
+    w->grow = 1;
+    return w;
+}
+
+void fp_chart_set(fp_widget *w, const double *const *series, const int *lengths, int nseries) {
+    if (!w) return;
+    if (w->as.chart.nseries == 0) w->as.chart.reveal = 0.0;
+    if (nseries > FP_CHART_MAX) nseries = FP_CHART_MAX;
+    w->as.chart.series = series;
+    w->as.chart.lengths = lengths;
+    w->as.chart.nseries = nseries;
+    fp__redraw_flag = 1;
+}
+
+void fp_chart_set_range(fp_widget *w, double lo, double hi) {
+    if (!w) return;
+    w->as.chart.lo = lo;
+    w->as.chart.hi = hi;
+    fp__redraw_flag = 1;
+}
+
+void fp_widget_set_bg_gradient(fp_widget *w, fp_color b) {
+    if (!w) return;
+    w->bg_grad = b;
+    fp__redraw_flag = 1;
+}
+
+void fp_widget_set_border_gradient(fp_widget *w, fp_color b) {
+    if (!w) return;
+    w->border_grad = b;
+    fp__redraw_flag = 1;
+}
+
+void fp_widget_set_shadow(fp_widget *w, int on) {
+    if (!w) return;
+    w->shadow = on;
+    fp__redraw_flag = 1;
+}
+
 fp_widget *fp_custom_new(fp_widget *parent,
                          void (*on_draw)(fp_widget *, fp_canvas *, fp_rect),
                          void (*on_measure)(fp_widget *, int *, int *)) {
@@ -259,6 +346,7 @@ void fp__widget_free_subtree(fp_widget *w) {
         c = next;
     }
     if (w->scope) fp_scope_free(w->scope);
+    fp_braille_free((fp_braille *)w->bb_cache);
     switch (w->kind) {
     case FP_W_LABEL:    free(w->as.label.text); break;
     case FP_W_BUTTON:   free(w->as.button.label); break;
@@ -447,6 +535,18 @@ static void content_natural(fp_widget *w, int *cw, int *ch) {
     case FP_W_PROGRESS:
         *cw = 24;
         *ch = 1;
+        break;
+    case FP_W_SPARKLINE:
+        *cw = 12;
+        *ch = 3;
+        break;
+    case FP_W_GAUGE:
+        *cw = w->width > 0 ? w->width : 15;
+        *ch = w->height > 0 ? w->height : 5;
+        break;
+    case FP_W_CHART:
+        *cw = 32;
+        *ch = 8;
         break;
     case FP_W_SPINNER:
         *cw = 1;
@@ -713,31 +813,273 @@ static const char *k_bounce[] = {"\xe2\xa0\x81", "\xe2\xa0\x82", "\xe2\xa0\x84",
 
 static void draw_progress(fp_widget *w, fp_canvas *c, fp_rect in) {
     fp_theme *t = &w->app->theme;
-    double v = FP_CLAMP(w->as.progress.value, 0.0, 1.0);
+    double target = FP_CLAMP(w->as.progress.value, 0.0, 1.0);
+    /* The bar eases towards its value, so programmatic jumps glide. */
+    if (!w->as.progress.has_shown) {
+        w->as.progress.shown = target;
+        w->as.progress.has_shown = 1;
+    }
+    double v = w->as.progress.shown;
+    if (fabs(target - v) > 0.0015) {
+        v += (target - v) * 0.22;
+        w->as.progress.shown = v;
+        w->app->want_frames = 1;
+    } else {
+        v = target;
+        w->as.progress.shown = v;
+    }
     int pct_w = 5;                       /* " 100%" */
     int bar_w = in.w - pct_w;
     if (bar_w < 1 || in.h < 1) return;
+    /* A highlight sweeps the filled part while the row has attention, which
+     * keeps idle dashboards at zero frames. */
+    double phase = -1.0;
+    if ((w->focused || w->hovered) && v > 0.02) {
+        phase = fmod(w->app->clock_ms / 1100.0, 1.0);
+        w->app->want_frames = 1;
+    }
     /* eighths of a block, from empty to full */
     static const uint32_t eighths[] = {' ', 0x258F, 0x258E, 0x258D, 0x258C, 0x258B, 0x258A, 0x2589, 0x2588};
     double cells = v * bar_w;
     int full = (int)cells;
     int frac = (int)((cells - full) * 8.0);
+    fp_color track_col = fp_color_lerp(t->border, t->muted, 0.45);
+    fp_style tr = {track_col, {0}, 0};
     for (int x = 0; x < bar_w; x++) {
-        fp_color col = fp_color_lerp(t->accent, t->accent2, bar_w > 1 ? (double)x / (bar_w - 1) : 0);
+        double u = bar_w > 1 ? (double)x / (bar_w - 1) : 0;
+        fp_color col = fp_color_lerp(t->accent, t->accent2, u);
+        if (phase >= 0.0) {
+            double d = u - phase;
+            if (d > 0.5) d -= 1.0;
+            else if (d < -0.5) d += 1.0;
+            double k = 1.0 - fabs(d) / 0.16;
+            if (k > 0.0) col = fp_color_lerp(col, FP_RGB(255, 255, 255), 0.55 * k * k);
+        }
         fp_style st = {col, {0}, 0};
         if (x < full) {
             fp_canvas_put(c, in.x + x, in.y, 0x2588, st);
         } else if (x == full && frac > 0) {
             fp_canvas_put(c, in.x + x, in.y, eighths[frac], st);
         } else {
-            fp_style tr = {t->border, {0}, 0};
-            fp_canvas_put(c, in.x + x, in.y, 0x2591, tr);
+            /* Track: a light dotted rail that still reads at a glance. */
+            int rest = in.x + x;
+            fp_canvas_put(c, rest, in.y, (x % 2) ? 0x2591 : 0x00B7, tr);
         }
     }
     char pct[16];
     snprintf(pct, sizeof pct, "%4d%%", (int)(v * 100.0 + 0.5));
     fp_style ps = {effective_fg(w), {0}, FP_BOLD};
     fp_canvas_text(c, in.x + bar_w, in.y, pct, ps, pct_w);
+}
+
+/* ---- rich data widgets --------------------------------------------------- */
+
+static fp_braille *bb_for(fp_widget *w, int cols, int rows) {
+    if (!w->bb_cache) w->bb_cache = fp_braille_new(cols, rows);
+    else fp_braille_resize((fp_braille *)w->bb_cache, cols, rows);
+    fp_braille_clear((fp_braille *)w->bb_cache);
+    return (fp_braille *)w->bb_cache;
+}
+
+/* Eases a reveal counter towards 1 and asks for more frames while it moves. */
+static double advance_reveal(fp_widget *w, double *reveal) {
+    if (*reveal < 1.0) {
+        *reveal += (1.0 - *reveal) * 0.22;
+        if (*reveal > 0.995) *reveal = 1.0;
+        else w->app->want_frames = 1;
+    }
+    return *reveal;
+}
+
+/* Range from data when the widget has no explicit one. */
+static void auto_range(const double *data, int n, double *lo, double *hi) {
+    if (n < 1) { *lo = 0.0; *hi = 1.0; return; }
+    double mn = data[0], mx = data[0];
+    for (int i = 1; i < n; i++) {
+        if (data[i] < mn) mn = data[i];
+        if (data[i] > mx) mx = data[i];
+    }
+    if (mx - mn < 1e-9) { mn -= 0.5; mx += 0.5; }
+    double pad = (mx - mn) * 0.12;
+    *lo = mn - pad;
+    *hi = mx + pad;
+}
+
+/* Number formatted for an axis label, at most maxw cells wide. */
+static void axis_label(char *out, size_t cap, double v) {
+    double a = v < 0 ? -v : v;
+    if (a >= 1000.0) snprintf(out, cap, "%.1fk", v / 1000.0);
+    else if (a >= 10.0) snprintf(out, cap, "%.0f", v);
+    else if (a >= 1.0) snprintf(out, cap, "%.1f", v);
+    else snprintf(out, cap, "%.2f", v);
+}
+
+static void draw_sparkline(fp_widget *w, fp_canvas *c, fp_rect in) {
+    if (in.w < 2 || in.h < 1 || w->as.spark.n < 2) return;
+    double reveal = advance_reveal(w, &w->as.spark.reveal);
+    int n = w->as.spark.n;
+    int shown = (int)((double)n * reveal);
+    if (shown < 2) shown = 2;
+    if (shown > n) shown = n;
+
+    fp_color a = w->as.spark.color.set ? w->as.spark.color : w->app->theme.accent2;
+    fp_color b = w->app->theme.accent;
+    double lo = w->as.spark.lo, hi = w->as.spark.hi;
+    if (hi <= lo) auto_range(w->as.spark.data, shown, &lo, &hi);
+    fp_braille *bb = bb_for(w, in.w, in.h);
+    fp_braille_series(bb, w->as.spark.data, shown, lo, hi, a, b);
+    fp_braille_render(bb, c, in);
+
+    /* Head marker on the newest sample. */
+    if (in.w >= 3 && in.h >= 1) {
+        double mx = (double)(in.w * 2 - 1);
+        double span = hi - lo;
+        double v = span > 0 ? (w->as.spark.data[shown - 1] - lo) / span : 0.5;
+        double my = (double)(in.h * 4 - 1) * (1.0 - FP_CLAMP(v, 0.0, 1.0));
+        fp_braille_dot(bb, mx, my, w->app->theme.text, 1.0);
+        fp_braille_render(bb, c, in);
+    }
+}
+
+static void draw_gauge(fp_widget *w, fp_canvas *c, fp_rect in) {
+    if (in.w < 4 || in.h < 1) return;
+    fp_theme *th = &w->app->theme;
+    double target = w->as.gauge.value;
+    double *shown = &w->as.gauge.shown;
+    if (target - *shown > 0.002 || *shown - target > 0.002) {
+        *shown += (target - *shown) * 0.2;
+        w->app->want_frames = 1;
+    } else {
+        *shown = target;
+    }
+
+    if (in.h < 4 || in.w < 12) {
+        /* Too small for an arc: a capped rail with the percentage still reads. */
+        char pct[16];
+        snprintf(pct, sizeof pct, "%3.0f%%", *shown * 100.0);
+        int pw = (int)strlen(pct) + 1;
+        int bar_w = in.w - pw;
+        if (bar_w < 1) return;
+        int cells = (int)(*shown * bar_w * 8.0 + 0.5);
+        static const uint32_t eighths[] = {' ', 0x258F, 0x258E, 0x258D, 0x258C,
+                                           0x258B, 0x258A, 0x2589, 0x2588};
+        for (int x = 0; x < bar_w; x++) {
+            int e = cells - x * 8;
+            if (e <= 0) break;
+            if (e > 8) e = 8;
+            fp_color col = fp_color_lerp(th->accent2, th->accent,
+                                         bar_w > 1 ? (double)x / (bar_w - 1) : 0);
+            fp_style st = {col, {0}, 0};
+            fp_canvas_put(c, in.x + x, in.y, eighths[e], st);
+        }
+        fp_style ps = {th->text, {0}, FP_BOLD};
+        fp_canvas_text(c, in.x + bar_w, in.y, pct, ps, pw);
+        return;
+    }
+
+    int has_cap = w->as.gauge.caption[0] && in.h >= 6;
+    fp_braille *bb = bb_for(w, in.w, in.h);
+    double cx = (double)in.w * 0.5;
+    /* The hub sits on the readout row; the arc opens upwards. */
+    double cy = (double)(in.h - 1 - has_cap);
+    double rad = (double)in.w * 0.46;
+    if (rad * 0.5 > cy - 0.25) rad = (cy - 0.25) * 2.0;
+    if (rad < 1.5) rad = 1.5;
+
+    int steps = 72;
+    double a0 = 3.14159265358979323846, a1 = 0.0;
+    double head = a0 + (a1 - a0) * FP_CLAMP(*shown, 0.0, 1.0);
+    for (int i = 0; i < steps; i++) {
+        double t0 = a0 + (a1 - a0) * (double)i / steps;
+        double t1 = a0 + (a1 - a0) * (double)(i + 1) / steps;
+        double fill_t = (t0 - a0) / (a1 - a0);
+        fp_color col = t0 >= head ? fp_color_lerp(th->border, th->muted, 0.55)
+                                  : fp_color_lerp(th->accent2, th->accent, fill_t);
+        double alpha = t0 >= head ? 0.5 : 1.0;
+        fp_braille_line(bb, (cx + cos(t0) * rad) * 2.0, (cy - sin(t0) * rad * 0.5) * 4.0,
+                        (cx + cos(t1) * rad) * 2.0, (cy - sin(t1) * rad * 0.5) * 4.0, col, alpha);
+    }
+    /* Needle and hub. */
+    fp_braille_line(bb, cx * 2.0, cy * 4.0, (cx + cos(head) * rad * 0.84) * 2.0,
+                    (cy - sin(head) * rad * 0.5 * 0.84) * 4.0, th->text, 1.0);
+    fp_braille_dot(bb, cx * 2.0, cy * 4.0, th->accent, 1.0);
+    fp_braille_render(bb, c, in);
+
+    /* Readout: the percentage under the hub, caption on the last row. */
+    char pct[16];
+    snprintf(pct, sizeof pct, "%.0f%%", *shown * 100.0);
+    fp_style st = {th->text, {0}, 1};
+    int pct_row = in.y + (int)cy;
+    draw_line(c, in.x, pct_row, in.w, pct, strlen(pct), st, FP_TEXT_CENTER);
+    if (has_cap) {
+        fp_style cs = {th->muted, {0}, 0};
+        draw_line(c, in.x, in.y + in.h - 1, in.w, w->as.gauge.caption, strlen(w->as.gauge.caption), cs,
+                  FP_TEXT_CENTER);
+    }
+}
+
+static void draw_chart(fp_widget *w, fp_canvas *c, fp_rect in) {
+    if (in.w < 4 || in.h < 2 || w->as.chart.nseries < 1) return;
+    fp_theme *th = &w->app->theme;
+    double reveal = advance_reveal(w, &w->as.chart.reveal);
+    fp_color pal[FP_CHART_MAX];
+    pal[0] = th->accent;
+    pal[1] = th->accent2;
+    pal[2] = th->warning;
+    pal[3] = th->success;
+
+    double lo = w->as.chart.lo, hi = w->as.chart.hi;
+    if (hi <= lo) {
+        lo = 1e30; hi = -1e30;
+        for (int s = 0; s < w->as.chart.nseries; s++) {
+            double slo, shi;
+            auto_range(w->as.chart.series[s], w->as.chart.lengths[s], &slo, &shi);
+            if (slo < lo) lo = slo;
+            if (shi > hi) hi = shi;
+        }
+        if (hi <= lo) { lo = 0.0; hi = 1.0; }
+    }
+
+    int labelw = in.w >= 20 ? 5 : 0;
+    int plotw = in.w - labelw;
+    int ploth = in.h;
+    if (plotw < 3) { labelw = 0; plotw = in.w; }
+    if (ploth < 1) return;
+
+    fp_rect plot = {in.x + labelw, in.y, plotw, ploth};
+    fp_braille *bb = bb_for(w, plot.w, plot.h);
+
+    /* Grid: dotted horizontal rules at quarter heights. */
+    for (int g = 0; g <= 4; g++) {
+        double gy = (double)(plot.h * 4 - 1) * (double)g / 4.0;
+        fp_color grid = fp_color_lerp(th->border, th->muted, 0.35);
+        for (int x = 0; x < plot.w * 2; x += 4) fp_braille_dot(bb, (double)x, gy, grid, 1.0);
+    }
+    for (int s = 0; s < w->as.chart.nseries; s++) {
+        const double *data = w->as.chart.series[s];
+        int n = w->as.chart.lengths[s];
+        if (n < 2) continue;
+        int shown = (int)((double)n * reveal);
+        if (shown < 2) shown = 2;
+        if (shown > n) shown = n;
+        fp_braille_series(bb, data, shown, lo, hi, pal[s % FP_CHART_MAX],
+                          fp_color_lerp(pal[s % FP_CHART_MAX], th->bg, 0.30));
+    }
+    fp_braille_render(bb, c, plot);
+
+    /* Y axis labels and baseline. */
+    if (labelw) {
+        fp_style ls = {th->muted, {0}, 0};
+        char buf[16];
+        for (int g = 0; g <= 4; g++) {
+            int row = in.y + (plot.h - 1) * (4 - g) / 4;
+            double v = lo + (hi - lo) * (double)g / 4.0;
+            axis_label(buf, sizeof buf, v);
+            int len = (int)strlen(buf);
+            for (int i = 0; i < len && i < labelw - 1; i++)
+                fp_canvas_put(c, in.x + labelw - 1 - len + i, row, (uint32_t)buf[i], ls);
+        }
+    }
 }
 
 static void draw_input(fp_widget *w, fp_canvas *c, fp_rect in) {
@@ -805,6 +1147,12 @@ static void draw_list(fp_widget *w, fp_canvas *c, fp_rect in) {
 static void draw_button(fp_widget *w, fp_canvas *c, fp_rect in) {
     fp_theme *t = &w->app->theme;
     bool lit = w->focused || w->hovered;
+    if (lit && in.w > 0 && in.h > 0) {
+        /* A soft fill behind the label reads as pressable without a border. */
+        fp_rect fill = {in.x, in.y, in.w, in.h};
+        fp_color warm = fp_color_lerp(t->accent, t->surface, w->focused ? 0.72 : 0.86);
+        fp_canvas_gradient(c, fill, warm, fp_color_lerp(warm, t->surface, 0.6), 1);
+    }
     fp_color fg = lit ? t->text : effective_fg(w);
     uint8_t at = lit ? FP_BOLD : 0;
     fp_style st = {fg, {0}, at};
@@ -874,10 +1222,30 @@ void fp__widget_draw(fp_widget *w, fp_canvas *c) {
         return;
     }
     fp_rect r = w->rect;
-    if (w->bg.set) fp_canvas_fill(c, r, w->bg);
+    fp_theme *th = &w->app->theme;
+    if (w->shadow) fp_canvas_shadow(c, r, 1, 1, 0.42);
+    if (w->bg_grad.set) {
+        fp_color base = w->bg.set ? w->bg : fp_canvas_get_bg(c, r.x, r.y);
+        fp_canvas_gradient(c, r, base, w->bg_grad, 1);
+    } else if (w->bg.set) {
+        fp_canvas_fill(c, r, w->bg);
+    }
     if (w->border != FP_BORDER_NONE) {
-        fp_color bc = w->border_color.set ? w->border_color : w->app->theme.border;
-        fp_canvas_box(c, r, w->border, bc, w->title);
+        fp_color bc = w->border_color.set ? w->border_color : th->border;
+        double glow = w->pad_glow > 0 && (w->focused || w->hovered)
+                          ? 0.55 + 0.45 * (double)w->pad_glow : 0.0;
+        if (glow > 0.0) {
+            /* Emphasised widgets lift their border and tint the inside edge. */
+            bc = fp_color_lerp(bc, th->accent, glow);
+            fp_rect inner_ring = {r.x + 1, r.y + 1, r.w - 2, r.h - 2};
+            if (inner_ring.w > 0 && inner_ring.h > 0)
+                fp_canvas_dim(c, inner_ring, th->accent, 0.10 * glow);
+        }
+        if (w->border_grad.set) {
+            fp_canvas_box_gradient(c, r, w->border, bc, w->border_grad, w->title);
+        } else {
+            fp_canvas_box(c, r, w->border, bc, w->title);
+        }
     }
 
     fp_rect in = w->inner;
@@ -889,6 +1257,9 @@ void fp__widget_draw(fp_widget *w, fp_canvas *c) {
     case FP_W_PROGRESS: draw_progress(w, c, in); break;
     case FP_W_SPINNER:  draw_spinner(w, c, in); break;
     case FP_W_CHECKBOX: draw_checkbox(w, c, in); break;
+    case FP_W_SPARKLINE: draw_sparkline(w, c, in); break;
+    case FP_W_GAUGE:    draw_gauge(w, c, in); break;
+    case FP_W_CHART:    draw_chart(w, c, in); break;
     default: break;
     }
     if (w->on_draw) w->on_draw(w, c, in);

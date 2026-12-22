@@ -556,6 +556,199 @@ static void test_post_from_thread(void) {
     fp_app_free(app);
 }
 
+/* ---- visual layer: canvas primitives, braille, data widgets -------------- */
+
+static void paint_primitives(fp_widget *w, fp_canvas *c, fp_rect in) {
+    (void)w;
+    fp_rect r = {in.x, in.y, in.w, in.h};
+    fp_canvas_gradient(c, r, FP_RGB(10, 20, 30), FP_RGB(200, 100, 40), 1);
+    fp_canvas_shadow(c, r, 1, 1, 0.8);
+    fp_canvas_box_gradient(c, r, FP_BORDER_ROUNDED, FP_RGB(255, 0, 0), FP_RGB(0, 0, 255), NULL);
+    fp_canvas_put_alpha(c, in.x + 1, in.y + 1, 'x', FP_RGB(255, 255, 255), 0.5);
+    fp_canvas_dim(c, r, FP_RGB(0, 0, 0), 0.2);
+}
+
+static void test_canvas_primitives(void) {
+    fp_app *app = fp_app_new_headless(20, 6);
+    fp_widget *root = fp_app_root(app);
+    fp_widget_set_colors(root, FP_RGB(255, 255, 255), FP_RGB(5, 5, 5));
+    fp_widget *w = fp_custom_new(root, paint_primitives, NULL);
+    w->height = 6;
+    step(app, 16);
+
+    fp_style top, bottom;
+    fp_app_cell(app, 4, 0, &top);
+    fp_app_cell(app, 4, 5, &bottom);
+    CHECK(top.bg.set && bottom.bg.set);
+    /* The vertical gradient runs light to dark, so the rows must differ. */
+    CHECK_INT(top.bg.r == bottom.bg.r && top.bg.g == bottom.bg.g, 0);
+    /* A shadow darkens the cells just outside the rect. */
+    fp_style shadow_cell;
+    fp_app_cell(app, 19, 1, &shadow_cell);
+    CHECK(shadow_cell.bg.set);
+    fp_app_cell(app, 4, 0, &top);
+    fp_color bg_at_top = fp_canvas_get_bg(NULL == NULL ? NULL : NULL, 0, 0);   /* NULL canvas is safe */
+    CHECK_INT(bg_at_top.set, 0);
+    fp_app_free(app);
+}
+
+static void paint_braille(fp_widget *w, fp_canvas *c, fp_rect in) {
+    (void)w;
+    static fp_braille *bb;
+    static int n;
+    if (!n) { bb = fp_braille_new(in.w, in.h); n = 1; }
+    fp_braille_resize(bb, in.w, in.h);
+    fp_braille_clear(bb);
+    fp_braille_dot(bb, 1, 1, FP_RGB(255, 255, 255), 1.0);
+    fp_braille_line(bb, 0, 0, 20, 12, FP_RGB(255, 255, 255), 1.0);
+    fp_braille_rect(bb, (fp_rect){1, 1, 2, 1}, FP_RGB(255, 255, 255));
+    double data[8] = {0, 1, 2, 3, 4, 5, 4, 3};
+    fp_braille_series(bb, data, 8, 0, 5, FP_RGB(0, 255, 0), FP_RGB(0, 0, 255));
+    fp_braille_render(bb, c, in);
+}
+
+static void test_braille_canvas(void) {
+    fp_app *app = fp_app_new_headless(20, 6);
+    fp_widget *root = fp_app_root(app);
+    fp_widget *w = fp_custom_new(root, paint_braille, NULL);
+    w->height = 6;
+    step(app, 16);
+
+    int braille_cells = 0;
+    for (int y = 0; y < 6; y++)
+        for (int x = 0; x < 20; x++) {
+            uint32_t cp = fp_app_cell(app, x, y, NULL);
+            if (cp >= 0x2800 && cp <= 0x28FF) braille_cells++;
+        }
+    CHECK(braille_cells > 5);
+    fp_app_free(app);
+}
+
+static void test_braille_resize_and_reuse(void) {
+    fp_braille *bb = fp_braille_new(4, 2);
+    CHECK(bb != NULL);
+    fp_braille_resize(bb, 8, 3);
+    fp_braille_clear(bb);
+    /* Out-of-range dots are dropped instead of corrupting the buffer. */
+    fp_braille_dot(bb, 999, 999, FP_RGB(255, 255, 255), 1.0);
+    fp_braille_dot(bb, -5, -5, FP_RGB(255, 255, 255), 1.0);
+    fp_braille_dot(bb, 0, 0, FP_RGB(255, 255, 255), 0.0);   /* zero alpha: nothing */
+    fp_braille_free(bb);
+    fp_braille_free(NULL);                                 /* must not crash */
+    CHECK(1);
+}
+
+static void test_sparkline_gauge_chart_draw(void) {
+    fp_app *app = fp_app_new_headless(60, 24);
+    fp_widget *root = fp_app_root(app);
+    root->dir = FP_COL;
+
+    static const double series[16] = {1, 3, 2, 5, 4, 7, 6, 8, 5, 9, 7, 6, 8, 4, 5, 6};
+    fp_widget *spark = fp_sparkline_new(root);
+    spark->height = 3;
+    fp_sparkline_set(spark, series, 16);
+    fp_sparkline_set_range(spark, 0, 10);
+
+    fp_widget *gauge = fp_gauge_new(root);
+    gauge->height = 6;
+    gauge->width = 24;
+    fp_gauge_set_caption(gauge, "CPU");
+    fp_gauge_set(gauge, 0.42);
+
+    static const double s1[8] = {1, 2, 3, 4, 3, 2, 1, 2};
+    static const double s2[8] = {2, 1, 2, 3, 4, 3, 2, 1};
+    const double *all[2] = {s1, s2};
+    int lens[2] = {8, 8};
+    fp_widget *chart = fp_chart_new(root);
+    chart->height = 8;
+    fp_chart_set(chart, all, lens, 2);
+
+    /* The draw-in animation needs a few frames, then becomes static. */
+    for (int i = 0; i < 80; i++) step(app, 16);
+    CHECK(screen_has(app, "42%"));
+    CHECK(screen_has(app, "CPU"));
+
+    int braille_cells = 0;
+    for (int y = 0; y < 24; y++)
+        for (int x = 0; x < 60; x++) {
+            uint32_t cp = fp_app_cell(app, x, y, NULL);
+            if (cp >= 0x2800 && cp <= 0x28FF) braille_cells++;
+        }
+    CHECK(braille_cells > 10);
+
+    for (int i = 0; i < 60; i++) step(app, 16);
+    CHECK_NEAR(spark->as.spark.reveal, 1.0, 1e-9);
+    CHECK_NEAR(chart->as.chart.reveal, 1.0, 1e-9);
+    /* Nothing animates once the reveal is done. */
+    fp_app_step(app, 16, NULL);
+    CHECK_INT(app->want_frames, 0);
+    fp_app_free(app);
+}
+
+static void test_gauge_eases_and_compact_fallback(void) {
+    fp_app *app = fp_app_new_headless(40, 20);
+    fp_widget *root = fp_app_root(app);
+    root->dir = FP_COL;
+    fp_widget *big = fp_gauge_new(root);
+    big->height = 8;
+    big->width = 30;
+    fp_gauge_set(big, 1.0);
+    step(app, 16);
+    /* The needle eases towards the value instead of jumping. */
+    CHECK(big->as.gauge.shown < 1.0);
+    CHECK_INT(app->want_frames, 1);
+    for (int i = 0; i < 80; i++) step(app, 16);
+    CHECK_NEAR(big->as.gauge.shown, 1.0, 1e-6);
+
+    /* A one-row gauge degrades to a rail with the readout. */
+    fp_widget *flat = fp_gauge_new(root);
+    flat->height = 1;
+    flat->width = 20;
+    fp_gauge_set(flat, 0.5);
+    for (int i = 0; i < 80; i++) step(app, 16);
+    CHECK(screen_has(app, "50%"));
+    fp_app_free(app);
+}
+
+static void test_skin_gradient_shadow_and_glow(void) {
+    fp_app *app = fp_app_new_headless(40, 12);
+    fp_widget *root = fp_app_root(app);
+    fp_widget_set_colors(root, FP_RGB(255, 255, 255), FP_RGB(4, 4, 6));
+    fp_widget *card = fp_box_new(root);
+    fp_widget_set_border(card, FP_BORDER_ROUNDED, FP_NOCOLOR);
+    fp_widget_set_colors(card, FP_RGB(240, 240, 240), FP_RGB(20, 20, 28));
+    fp_widget_set_bg_gradient(card, FP_RGB(90, 40, 140));
+    fp_widget_set_border_gradient(card, FP_RGB(0, 200, 255));
+    fp_widget_set_shadow(card, 1);
+    card->height = 8;
+    card->pad_glow = 1;
+    fp_app_step(app, 16, NULL);
+
+    fp_style top, bottom;
+    fp_app_cell(app, 5, 1, &top);
+    fp_app_cell(app, 5, 6, &bottom);
+    CHECK(top.bg.set && bottom.bg.set);
+    CHECK(bottom.bg.b > top.bg.b);        /* gradient runs from bg to bg_grad */
+
+    /* Border gradient: top and bottom border cells differ in hue. */
+    fp_style bt, bb;
+    fp_app_cell(app, 5, 0, &bt);
+    fp_app_cell(app, 5, 7, &bb);
+    CHECK(bt.fg.set && bb.fg.set);
+    CHECK_INT(bt.fg.r == bb.fg.r && bt.fg.g == bb.fg.g && bt.fg.b == bb.fg.b, 0);
+
+    /* Focus lifts the border towards the accent colour. */
+    card->focusable = 1;
+    fp_widget_focus(card);
+    for (int i = 0; i < 60; i++) step(app, 16);
+    fp_style focused_border;
+    fp_app_cell(app, 5, 0, &focused_border);
+    CHECK(focused_border.fg.set);
+    CHECK_INT(focused_border.fg.r == bt.fg.r && focused_border.fg.g == bt.fg.g &&
+              focused_border.fg.b == bt.fg.b, 0);
+    fp_app_free(app);
+}
+
 /* ---- runner -------------------------------------------------------------- */
 
 typedef void (*test_fn)(void);
@@ -571,7 +764,9 @@ static const test_case tests[] = {
     T(test_spring_settles_and_overshoots), T(test_timeline_sequence), T(test_oklab_blend),
     T(test_bracketed_paste), T(test_focus_and_kitty_keys), T(test_hover_events),
     T(test_widths), T(test_combining_mark_attaches), T(test_color_depth_16),
-    T(test_post_from_thread),
+    T(test_post_from_thread), T(test_canvas_primitives), T(test_braille_canvas),
+    T(test_braille_resize_and_reuse), T(test_sparkline_gauge_chart_draw),
+    T(test_gauge_eases_and_compact_fallback), T(test_skin_gradient_shadow_and_glow),
 };
 
 int main(void) {

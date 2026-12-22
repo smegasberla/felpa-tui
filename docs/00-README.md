@@ -49,7 +49,11 @@ table, not a tutorial.
   runs at roughly 60 fps only while something animates and sleeps otherwise.
 - **Widgets.** Box containers (row/column flex), labels with optional word
   wrap, buttons, single-line inputs, lists, checkboxes, sub-cell progress
-  bars, spinners, tabs, tables, multi-line text areas, and custom widgets.
+  bars, spinners, tabs, tables, multi-line text areas, custom widgets, and
+  braille data widgets (sparkline, gauge, multi-series chart).
+- **Visual skin.** Theme-derived gradient backgrounds, gradient borders, drop
+  shadows and a focus glow, per widget; a 2x4-dot braille plotting surface
+  underneath the data widgets.
 - **Input.** UTF-8 text, modifiers, function keys, SGR mouse reports, wheel,
   bracketed paste, terminal focus reports, Tab focus cycling, hover, drag,
   and a global key hook.

@@ -37,6 +37,13 @@ fp_rect fp_canvas_set_clip(fp_canvas *c, fp_rect r);
 double fp_canvas_set_alpha(fp_canvas *c, double a);
 void fp_canvas_box(fp_canvas *c, fp_rect r, fp_border border, fp_color color,
                    const char *title);
+void fp_canvas_put_alpha(fp_canvas *c, int x, int y, uint32_t cp, fp_color fg, double alpha);
+void fp_canvas_gradient(fp_canvas *c, fp_rect r, fp_color a, fp_color b, int vertical);
+void fp_canvas_box_gradient(fp_canvas *c, fp_rect r, fp_border border, fp_color a,
+                            fp_color b, const char *title);
+void fp_canvas_shadow(fp_canvas *c, fp_rect r, int dx, int dy, double strength);
+void fp_canvas_dim(fp_canvas *c, fp_rect r, fp_color tint, double amount);
+fp_color fp_canvas_get_bg(fp_canvas *c, int x, int y);
 ```
 
 ### `fp_canvas_put`
@@ -96,6 +103,91 @@ fp_canvas_set_alpha(c, old);
 - Blending is done against the cell buffer, not the terminal's wallpaper. A
   background with `set == 0` blends against itself or the foreground color, so
   transparency is approximate.
+
+### `fp_canvas_gradient`
+
+Interpolates a background across a rectangle, row by row when `vertical` is
+non-zero and column by column otherwise. The end points are `a` at the top or
+left edge and `b` at the opposite edge. Everything is clipped.
+
+```c
+fp_canvas_gradient(c, in, theme.surface, FP_RGB(0x1a, 0x20, 0x38), 1);
+```
+
+### `fp_canvas_box_gradient`
+
+Draws a border whose color runs from `a` to `b` along its corner-to-corner
+length. Border styles, titles and clipping behave exactly like `fp_canvas_box`.
+
+### `fp_canvas_shadow`
+
+Darkens the one-cell ring around a rectangle to fake a drop shadow. `dx` and
+`dy` are accepted for API symmetry but shadows are always drawn on the right
+and bottom edges. `strength` is the darkening at the nearest cell; the diagonal
+cells receive 45% of it. On light backgrounds the effect is scaled down so it
+stays a shadow rather than a stripe.
+
+### `fp_canvas_dim`
+
+Blends a tint over every cell of a rectangle, foreground and background alike.
+Use it for spotlighting or for muting the content behind a modal.
+
+### `fp_canvas_put_alpha`
+
+Writes one code point with its own opacity, independent of the canvas alpha.
+Handy for sparkles, gradients along a single row, or fading a glyph into its
+background.
+
+### `fp_canvas_get_bg`
+
+Returns the background color currently behind a cell, or `FP_NOCOLOR` when the
+cell has none. Useful when a gradient needs to start from whatever is already
+painted.
+
+## Braille plotting
+
+`fp_braille` is the sub-cell plotting surface behind the data widgets. A cell
+is a 2x4 dot glyph, so a 40x10 widget is an 80x40 dot grid.
+
+```c
+typedef struct fp_braille fp_braille;
+
+fp_braille *fp_braille_new(int cols, int rows);
+void        fp_braille_free(fp_braille *b);
+void        fp_braille_resize(fp_braille *b, int cols, int rows);
+void        fp_braille_clear(fp_braille *b);
+void        fp_braille_dot(fp_braille *b, double x, double y, fp_color c, double alpha);
+void        fp_braille_line(fp_braille *b, double x0, double y0, double x1, double y1,
+                            fp_color c, double alpha);
+void        fp_braille_rect(fp_braille *b, fp_rect r, fp_color c);
+void        fp_braille_series(fp_braille *b, const double *data, int n,
+                              double min, double max, fp_color a, fp_color b2);
+void        fp_braille_render(const fp_braille *b, fp_canvas *c, fp_rect r);
+```
+
+- Dot coordinates are fractional: one cell is two dots wide and four dots tall,
+  so multiply cell coordinates by 2 and 4.
+- `alpha` blends the dot color into the cell color, which lets several series
+  share a cell without one erasing another.
+- `fp_braille_series` scales `data` into `[min, max]`, fills the area beneath
+  the curve with a wash, and draws the curve on top with a gradient from `a` to
+  `b2`.
+- `fp_braille_render` blits the buffer into the canvas at `r`; dots outside `r`
+  are skipped.
+
+A minimal chart:
+
+```c
+static fp_braille *bb;
+
+static void on_draw(fp_widget *w, fp_canvas *c, fp_rect in) {
+    if (!bb) bb = fp_braille_new(in.w, in.h);
+    fp_braille_resize(bb, in.w, in.h);
+    fp_braille_clear(bb);
+    fp_braille_series(bb, samples, nsamples, 0.0, 1.0, theme.accent, theme.accent2);
+    fp_braille_render(bb, c, in);
+}
+```
 
 ### Borders
 

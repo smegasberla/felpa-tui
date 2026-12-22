@@ -321,6 +321,14 @@ fp_rect fp_canvas_set_clip(fp_canvas *c, fp_rect r);
 double fp_canvas_set_alpha(fp_canvas *c, double a);
 void   fp_canvas_box(fp_canvas *c, fp_rect r, fp_border border, fp_color color,
                      const char *title);
+void   fp_canvas_put_alpha(fp_canvas *c, int x, int y, uint32_t cp, fp_color fg,
+                           double alpha);
+void   fp_canvas_gradient(fp_canvas *c, fp_rect r, fp_color a, fp_color b, int vertical);
+void   fp_canvas_box_gradient(fp_canvas *c, fp_rect r, fp_border border, fp_color a,
+                              fp_color b, const char *title);
+void   fp_canvas_shadow(fp_canvas *c, fp_rect r, int dx, int dy, double strength);
+void   fp_canvas_dim(fp_canvas *c, fp_rect r, fp_color tint, double amount);
+fp_color fp_canvas_get_bg(fp_canvas *c, int x, int y);
 ```
 
 | Function | Semantics |
@@ -331,8 +339,36 @@ void   fp_canvas_box(fp_canvas *c, fp_rect r, fp_border border, fp_color color,
 | `fp_canvas_set_clip` | Sets absolute clip rectangle; returns the previous one |
 | `fp_canvas_set_alpha` | Sets `[0,1]` opacity; returns previous |
 | `fp_canvas_box` | Draws a border and optional title; needs at least 2x2; title needs width > 6 |
+| `fp_canvas_put_alpha` | One code point with its own opacity, multiplied into the canvas alpha |
+| `fp_canvas_gradient` | Fades a background across a rectangle, vertically or horizontally |
+| `fp_canvas_box_gradient` | Border whose color runs from `a` to `b` around its length |
+| `fp_canvas_shadow` | Darkens the ring to the right and below `r`; softened on light backgrounds |
+| `fp_canvas_dim` | Blends a tint over a rectangle's foregrounds and backgrounds |
+| `fp_canvas_get_bg` | Background color behind a cell, or `FP_NOCOLOR` |
 
 The canvas is only valid inside drawing callbacks.
+
+## Braille plotting
+
+```c
+typedef struct fp_braille fp_braille;
+
+fp_braille *fp_braille_new(int cols, int rows);
+void        fp_braille_free(fp_braille *b);
+void        fp_braille_resize(fp_braille *b, int cols, int rows);
+void        fp_braille_clear(fp_braille *b);
+void        fp_braille_dot(fp_braille *b, double x, double y, fp_color c, double alpha);
+void        fp_braille_line(fp_braille *b, double x0, double y0, double x1, double y1,
+                            fp_color c, double alpha);
+void        fp_braille_rect(fp_braille *b, fp_rect r, fp_color c);
+void        fp_braille_series(fp_braille *b, const double *data, int n, double min,
+                              double max, fp_color a, fp_color b2);
+void        fp_braille_render(const fp_braille *b, fp_canvas *c, fp_rect r);
+```
+
+A cell holds 2x4 dots, so coordinates are `cell_x * 2` and `cell_y * 4`. Dots
+outside the buffer are dropped. Each cell keeps one color; `alpha` blends a new
+dot into it so overlapping series stay readable.
 
 ## Widget types and enums
 
@@ -343,7 +379,8 @@ typedef struct fp_scope fp_scope;
 
 typedef enum {
     FP_W_BOX, FP_W_LABEL, FP_W_BUTTON, FP_W_INPUT, FP_W_LIST,
-    FP_W_PROGRESS, FP_W_SPINNER, FP_W_CHECKBOX, FP_W_CUSTOM
+    FP_W_PROGRESS, FP_W_SPINNER, FP_W_CHECKBOX, FP_W_CUSTOM,
+    FP_W_SPARKLINE, FP_W_GAUGE, FP_W_CHART
 } fp_kind;
 
 typedef enum { FP_ROW, FP_COL } fp_dir;
@@ -396,6 +433,8 @@ The struct is public. The most useful fields:
 | `scrollable` | `bool` | Column scroll |
 | `scroll_y`, `content_h` | `int` | Scroll state |
 | `absolute`, `center`, `ax`, `ay` | `int`/`bool` | Absolute positioning |
+| `bg_grad`, `border_grad` | `fp_color` | Skin gradient end colors |
+| `shadow`, `pad_glow` | `int` | Drop shadow, focus/hover emphasis |
 | `rect`, `inner` | `fp_rect` | Computed geometry |
 
 Kind-specific state is in `as`:
@@ -407,9 +446,14 @@ w->as.input.text;        w->as.input.len;     w->as.input.cap;
 w->as.input.cursor;      w->as.input.placeholder;
 w->as.list.items;        w->as.list.count;    w->as.list.selected;
 w->as.list.scroll;
-w->as.progress.value;    w->as.progress.label;
+w->as.progress.value;    w->as.progress.shown;   w->as.progress.label;
 w->as.spinner.style;
 w->as.checkbox.label;    w->as.checkbox.checked;
+w->as.spark.data;        w->as.spark.n;          w->as.spark.color;
+w->as.spark.lo;          w->as.spark.hi;         w->as.spark.reveal;
+w->as.gauge.value;       w->as.gauge.shown;      w->as.gauge.caption;
+w->as.chart.series;      w->as.chart.lengths;    w->as.chart.nseries;
+w->as.chart.lo;          w->as.chart.hi;         w->as.chart.reveal;
 ```
 
 ## Widget callbacks
@@ -440,6 +484,9 @@ fp_widget *fp_list_new(fp_widget *parent, const char **items, int count);
 fp_widget *fp_progress_new(fp_widget *parent);
 fp_widget *fp_spinner_new(fp_widget *parent, int style);
 fp_widget *fp_checkbox_new(fp_widget *parent, const char *label);
+fp_widget *fp_sparkline_new(fp_widget *parent);
+fp_widget *fp_gauge_new(fp_widget *parent);
+fp_widget *fp_chart_new(fp_widget *parent);
 fp_widget *fp_custom_new(fp_widget *parent,
                          void (*on_draw)(fp_widget *, fp_canvas *, fp_rect),
                          void (*on_measure)(fp_widget *, int *, int *));
@@ -473,6 +520,27 @@ void fp_progress_animate(fp_widget *w, double value, int ms);
 - `fp_progress_animate` tweens the value with `FP_EASE_OUT_CUBIC`.
 - Spinner styles: `0` braille dots, `1` line, `2` bounce.
 - Checkbox state is `w->as.checkbox.checked`.
+
+## Data widgets and skin
+
+```c
+void fp_sparkline_set(fp_widget *w, const double *data, int n);
+void fp_sparkline_set_range(fp_widget *w, double lo, double hi);
+void fp_gauge_set(fp_widget *w, double value);
+void fp_gauge_set_caption(fp_widget *w, const char *caption);
+void fp_chart_set(fp_widget *w, const double *const *series, const int *lengths,
+                  int nseries);
+void fp_chart_set_range(fp_widget *w, double lo, double hi);
+
+void fp_widget_set_bg_gradient(fp_widget *w, fp_color end);
+void fp_widget_set_border_gradient(fp_widget *w, fp_color end);
+void fp_widget_set_shadow(fp_widget *w, int on);
+```
+
+Data pointers are borrowed; keep them alive. `lo == hi == 0` means auto-scale
+from the data. `fp_gauge_set` eases, the others snap. Skin fields live on the
+widget struct as `bg_grad`, `border_grad`, `shadow` and `pad_glow`.
+
 
 ## Widget setters and helpers
 

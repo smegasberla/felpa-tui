@@ -194,6 +194,9 @@ int  fp_tween_active(void);
 typedef struct fp_canvas fp_canvas;
 
 void fp_canvas_put(fp_canvas *c, int x, int y, uint32_t cp, fp_style st);
+/* Text with a per-cell alpha, blended over whatever is already there.
+ * Use it for text over gradient/shader backgrounds. */
+void fp_canvas_put_alpha(fp_canvas *c, int x, int y, uint32_t cp, fp_color fg, double alpha);
 void fp_canvas_fill(fp_canvas *c, fp_rect r, fp_color bg);
 /* Draws UTF-8 text; returns number of cells written (clipped to maxw if >0). */
 int  fp_canvas_text(fp_canvas *c, int x, int y, const char *s, fp_style st, int maxw);
@@ -201,6 +204,27 @@ int  fp_canvas_text(fp_canvas *c, int x, int y, const char *s, fp_style st, int 
 fp_rect fp_canvas_set_clip(fp_canvas *c, fp_rect r);
 /* Global opacity multiplier applied to subsequent draws (0..1). */
 double fp_canvas_set_alpha(fp_canvas *c, double a);
+
+/* ------------------------------------------------------------------------- */
+/* Braille canvas: 2x4 sub-cell resolution plotting                            */
+/* ------------------------------------------------------------------------- */
+
+typedef struct fp_braille fp_braille;
+
+fp_braille *fp_braille_new(int cols, int rows);
+void        fp_braille_free(fp_braille *b);
+void        fp_braille_resize(fp_braille *b, int cols, int rows);
+void        fp_braille_clear(fp_braille *b);
+/* Dot coordinates are in 1/2 cell horizontally and 1/4 cell vertically. */
+void        fp_braille_dot(fp_braille *b, double x, double y, fp_color c, double alpha);
+void        fp_braille_line(fp_braille *b, double x0, double y0, double x1, double y1, fp_color c,
+                            double alpha);
+void        fp_braille_rect(fp_braille *b, fp_rect r, fp_color c);
+/* Plots a series scaled to [min,max] across the canvas width. */
+void        fp_braille_series(fp_braille *b, const double *data, int n, double min, double max,
+                              fp_color a, fp_color b2);
+/* Blits the canvas into c at rect r (cells outside r are dropped). */
+void        fp_braille_render(const fp_braille *b, fp_canvas *c, fp_rect r);
 
 /* ------------------------------------------------------------------------- */
 /* Widgets                                                                    */
@@ -212,7 +236,8 @@ typedef struct fp_scope fp_scope;
 
 typedef enum {
     FP_W_BOX, FP_W_LABEL, FP_W_BUTTON, FP_W_INPUT, FP_W_LIST,
-    FP_W_PROGRESS, FP_W_SPINNER, FP_W_CHECKBOX, FP_W_CUSTOM
+    FP_W_PROGRESS, FP_W_SPINNER, FP_W_CHECKBOX, FP_W_CUSTOM,
+    FP_W_SPARKLINE, FP_W_GAUGE, FP_W_CHART
 } fp_kind;
 
 typedef enum { FP_ROW, FP_COL } fp_dir;
@@ -221,8 +246,20 @@ typedef enum { FP_BORDER_NONE, FP_BORDER_SINGLE, FP_BORDER_ROUNDED,
 typedef enum { FP_ALIGN_STRETCH, FP_ALIGN_START, FP_ALIGN_CENTER, FP_ALIGN_END } fp_align;
 typedef enum { FP_TEXT_LEFT, FP_TEXT_CENTER, FP_TEXT_RIGHT } fp_text_align;
 
+/* Bilinear-free per-cell gradient fill: colors a..b across r. */
+void fp_canvas_gradient(fp_canvas *c, fp_rect r, fp_color a, fp_color b, int vertical);
+/* Soft drop shadow behind r: darkens the cells around it by up to strength. */
+void fp_canvas_shadow(fp_canvas *c, fp_rect r, int dx, int dy, double strength);
+/* Blends a tint over a region: use for dimmed modal backdrops. */
+void fp_canvas_dim(fp_canvas *c, fp_rect r, fp_color tint, double amount);
+/* Records the previous frame color at a cell; 0 when the cell is empty. */
+fp_color fp_canvas_get_bg(fp_canvas *c, int x, int y);
+
 /* Draws a border (with optional title) around r. */
 void fp_canvas_box(fp_canvas *c, fp_rect r, fp_border border, fp_color color, const char *title);
+/* Same, with the border color interpolated around the perimeter. */
+void fp_canvas_box_gradient(fp_canvas *c, fp_rect r, fp_border border, fp_color a, fp_color b,
+                            const char *title);
 
 struct fp_widget {
     fp_kind kind;
@@ -278,15 +315,41 @@ struct fp_widget {
     fp_rect rect;          /* outer rectangle */
     fp_rect inner;         /* content rectangle (inside border and padding) */
 
+    /* visual skin: gradient background, drop shadow, gradient border */
+    fp_color bg_grad;                 /* unset = solid bg only */
+    fp_color border_grad;             /* unset = solid border_color */
+    int shadow;                       /* 1 = draw a soft drop shadow */
+    int pad_glow;                     /* 0..1 emphasis multiplier for focus/hover */
+    void *bb_cache;                   /* private braille buffer for data widgets */
+
     /* kind-specific state */
     union {
         struct { char *text; fp_text_align align; } label;
         struct { char *label; } button;
         struct { char *text; size_t len, cap; size_t cursor; char *placeholder; } input;
         struct { const char **items; int count; int selected; int scroll; } list;
-        struct { double value; const char *label; } progress;   /* value in 0..1 */
+        struct { double value; const char *label; double shown; int has_shown; } progress;
         struct { int style; } spinner;                             /* 0 dots, 1 line, 2 bounce */
         struct { char *label; int checked; } checkbox;
+        struct {
+            const double *data;
+            int n;
+            fp_color color;
+            double lo, hi;
+            double reveal;            /* 0..1 draw-in progress */
+        } spark;
+        struct {
+            double value;
+            double shown;             /* eased value */
+            char caption[32];
+        } gauge;
+        struct {
+            const double *const *series;
+            const int *lengths;
+            int nseries;
+            double lo, hi;
+            double reveal;
+        } chart;
     } as;
 };
 
@@ -345,6 +408,27 @@ void fp_keyed_sync(fp_widget *parent, const uint64_t *keys, int n, fp_keyed_make
 fp_widget *fp_custom_new(fp_widget *parent,
                          void (*on_draw)(fp_widget *, fp_canvas *, fp_rect),
                          void (*on_measure)(fp_widget *, int *, int *));
+
+/* Sparkline: a braille area chart of a numeric series. */
+fp_widget *fp_sparkline_new(fp_widget *parent);
+void       fp_sparkline_set(fp_widget *w, const double *data, int n);
+void       fp_sparkline_set_range(fp_widget *w, double lo, double hi);
+
+/* Gauge: a braille arc with a needle and a percentage in the middle. */
+fp_widget *fp_gauge_new(fp_widget *parent);
+void       fp_gauge_set(fp_widget *w, double value);          /* 0..1, eased */
+void       fp_gauge_set_caption(fp_widget *w, const char *caption);
+
+/* Chart: up to FP_CHART_MAX series of braille lines with a grid and labels. */
+#define FP_CHART_MAX 4
+fp_widget *fp_chart_new(fp_widget *parent);
+void       fp_chart_set(fp_widget *w, const double *const *series, const int *lengths, int nseries);
+void       fp_chart_set_range(fp_widget *w, double lo, double hi);
+
+/* Skin: gradient background, drop shadow and gradient border. */
+void fp_widget_set_bg_gradient(fp_widget *w, fp_color b);
+void fp_widget_set_border_gradient(fp_widget *w, fp_color b);
+void fp_widget_set_shadow(fp_widget *w, int on);
 
 /* Removes the widget from its parent and frees its whole subtree. */
 void fp_widget_destroy(fp_widget *w);

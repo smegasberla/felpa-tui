@@ -333,8 +333,13 @@ Drawing:
 
 - A gradient bar from `theme.accent` to `theme.accent2`.
 - Sub-cell precision using eighth-block glyphs (`▏▎▍▌▋▊▉█`).
-- Empty portion uses the border color and `░`.
+- The empty portion is a dotted rail mixed from the border and muted colors.
 - The right five cells show a right-aligned percentage such as `  42%`.
+- While the bar has focus or the pointer, a highlight sweeps along the filled
+  part. That is the only case where a progress bar asks for continuous frames,
+  so idle dashboards still block on input.
+- The bar eases towards its value, so programmatic jumps glide instead of
+  snapping.
 - If the inner width is 6 or less, nothing is drawn.
 
 `fp_progress_set` clamps to `[0, 1]` and requests a redraw. `fp_progress_animate`
@@ -343,9 +348,92 @@ uses `fp_tween` with `FP_EASE_OUT_CUBIC`.
 Kind state:
 
 ```c
-w->as.progress.value;     // 0..1
+w->as.progress.value;     // target, 0..1
+w->as.progress.shown;     // eased value actually drawn
 w->as.progress.label;     // currently unused
 ```
+
+## Sparkline
+
+```c
+fp_widget *fp_sparkline_new(fp_widget *parent);
+void       fp_sparkline_set(fp_widget *w, const double *data, int n);
+void       fp_sparkline_set_range(fp_widget *w, double lo, double hi);
+```
+
+A braille area chart of a numeric series, drawn with `fp_braille_series`, so a
+three-row sparkline still resolves twelve vertical steps.
+
+- Natural size is 12x3; the widget shrinks in flex rows by default.
+- `data` is borrowed, not copied: keep the array alive, which is usually a
+  rolling ring buffer in your own state.
+- `lo`/`hi` default to `0`/`0`, which means "scale to the data" with 12%
+  headroom. Set them explicitly for series that should be comparable over time.
+- The newest sample gets a head marker in `theme.text`.
+- The first `fp_sparkline_set` starts a short draw-in animation; later updates
+  redraw immediately, so streaming data stays stable.
+
+## Gauge
+
+```c
+fp_widget *fp_gauge_new(fp_widget *parent);
+void       fp_gauge_set(fp_widget *w, double value);      // 0..1, eased
+void       fp_gauge_set_caption(fp_widget *w, const char *caption);
+```
+
+A braille semicircle with a needle, a percentage, and an optional caption.
+
+- Natural size is 15x5; set `height` for a bigger arc. The arc radius follows
+  the smaller of width and twice the available height, so it stays circular in
+  terminal cells.
+- The filled part runs from `theme.accent2` to `theme.accent`; the remainder is
+  a muted rail.
+- The value eases towards its target over a few frames, so setting a new value
+  animates the needle.
+- With less than four rows or eleven columns the gauge degrades to a single
+  capped rail with the percentage, so it never looks broken in a tight layout.
+
+## Chart
+
+```c
+#define FP_CHART_MAX 4
+fp_widget *fp_chart_new(fp_widget *parent);
+void       fp_chart_set(fp_widget *w, const double *const *series,
+                        const int *lengths, int nseries);
+void       fp_chart_set_range(fp_widget *w, double lo, double hi);
+```
+
+Up to four braille line series on a shared grid.
+
+- Natural size is 32x8; the widget grows in columns by default.
+- When the widget is at least 20 cells wide, five cells are reserved for Y
+  axis labels.
+- The grid is drawn at quarter heights in a border/muted mix.
+- Series colors cycle through accent, accent2, warning and success.
+- Each series is borrowed (`series[s][0 .. lengths[s]-1]`); lengths may differ.
+- Without an explicit range the chart auto-scales across all series.
+
+## Skin: gradients, shadows and glow
+
+Any widget can carry the same visual treatment:
+
+```c
+void fp_widget_set_bg_gradient(fp_widget *w, fp_color end);
+void fp_widget_set_border_gradient(fp_widget *w, fp_color end);
+void fp_widget_set_shadow(fp_widget *w, int on);
+```
+
+- `bg_grad` fades the widget's background into `end`. It starts from `w->bg`
+  when that is set, otherwise from whatever is already painted underneath, so
+  cards can sit on a gradient page.
+- `border_grad` runs the border color from `border_color` (or the theme border)
+  to `end` along the border.
+- `shadow` paints a soft drop shadow on the right and bottom edges before the
+  background.
+- `pad_glow` (0..1) makes a bordered widget lift its border towards
+  `theme.accent` and tint the inside edge while focused or hovered.
+- The skin is applied before the kind-specific drawing and before children, so
+  it composes with every widget kind.
 
 ## Spinner
 
@@ -733,6 +821,19 @@ void        fp_progress_set(fp_widget *w, double value);
 void        fp_progress_animate(fp_widget *w, double value, int ms);
 fp_widget *fp_spinner_new(fp_widget *parent, int style);
 fp_widget *fp_checkbox_new(fp_widget *parent, const char *label);
+fp_widget *fp_sparkline_new(fp_widget *parent);
+void        fp_sparkline_set(fp_widget *w, const double *data, int n);
+void        fp_sparkline_set_range(fp_widget *w, double lo, double hi);
+fp_widget *fp_gauge_new(fp_widget *parent);
+void        fp_gauge_set(fp_widget *w, double value);
+void        fp_gauge_set_caption(fp_widget *w, const char *caption);
+fp_widget *fp_chart_new(fp_widget *parent);
+void        fp_chart_set(fp_widget *w, const double *const *series, const int *lengths,
+                         int nseries);
+void        fp_chart_set_range(fp_widget *w, double lo, double hi);
+void        fp_widget_set_bg_gradient(fp_widget *w, fp_color end);
+void        fp_widget_set_border_gradient(fp_widget *w, fp_color end);
+void        fp_widget_set_shadow(fp_widget *w, int on);
 fp_widget *fp_custom_new(fp_widget *parent,
                          void (*on_draw)(fp_widget *, fp_canvas *, fp_rect),
                          void (*on_measure)(fp_widget *, int *, int *));

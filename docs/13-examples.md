@@ -149,15 +149,50 @@ Note the last line: `g_main->title` and the list selection are direct field
 writes, which do not request a redraw. The border setter with `FP_NOCOLOR`
 requests one without changing the border color.
 
+### Cards, gauges and a live chart
+
+The demo dresses its boxes with the visual skin and streams samples into the
+data widgets:
+
+```c
+static fp_widget *card(fp_widget *parent, const char *title) {
+    fp_widget *box = fp_box_new(parent);
+    fp_widget_set_border(box, FP_BORDER_ROUNDED, FP_NOCOLOR);
+    box->title = title;
+    box->dir = FP_COL;
+    box->grow = 1;
+    box->pad_glow = 1;                 /* border lifts on focus/hover */
+    fp_widget_set_shadow(box, 1);
+    return box;
+}
+
+fp_widget *gauge = fp_gauge_new(card_box);
+fp_gauge_set_caption(gauge, "CPU");
+fp_gauge_set(gauge, 0.42);            /* eases to the new value */
+```
+
+The palette pass derives every gradient from the active theme, so a theme flip
+re-skins the whole dashboard:
+
+```c
+fp_theme th = *fp_app_theme(g_app);
+fp_widget_set_colors(card, th.text, th.surface);
+fp_widget_set_bg_gradient(card, fp_color_lerp(th.surface, th.accent, 0.09));
+fp_widget_set_border_gradient(card, fp_color_lerp(th.border, th.accent, 0.45));
+```
+
 ### Timers
 
 ```c
 g_timer_load = fp_timer_every(g_app, 900, on_load_tick, NULL);
 g_timer_clock = fp_timer_every(g_app, 1000, on_clock_tick, NULL);
+g_timer_stream = fp_timer_every(g_app, 700, on_stream_tick, NULL);
 ```
 
 `on_load_tick` animates three progress bars to random values.
-`on_clock_tick` increments `g_uptime`, which re-runs the clock effect.
+`on_stream_tick` pushes a new sample into each rolling history and updates the
+sparklines, gauges and chart. `on_clock_tick` increments `g_uptime`, which
+re-runs the clock effect.
 
 Timers run on the UI thread. They do not request a frame by themselves; the
 tween and signal write do.
@@ -197,7 +232,7 @@ make
 ./build/demo
 ```
 
-Keys: Tab/Shift+Tab focus, 1/2/3 pages, arrows navigate, Enter activates,
+Keys: Tab/Shift+Tab focus, 1/2/3 pages, t theme, arrows navigate, Enter activates,
 mouse clicks and wheel work, Ctrl+Q quits.
 
 ## opencode: a custom-drawn terminal UI
